@@ -7,9 +7,13 @@ public static partial class TwitterResolver
 {
     private const string BaseUrl = "https://x.com/";
 
-    public static bool TryResolve(string searchComment, out string url)
+    public static bool TryResolve(string searchComment, out string url) =>
+        TryResolve(searchComment, out url, out _);
+
+    public static bool TryResolve(string searchComment, out string url, out string handle)
     {
         url = string.Empty;
+        handle = string.Empty;
 
         var match = HandleRegex().Match(searchComment);
         if (!match.Success)
@@ -17,8 +21,8 @@ public static partial class TwitterResolver
             return false;
         }
 
-        var handle = match.Groups["handle"].Value;
-        url = BaseUrl + Uri.EscapeDataString(handle);
+        handle = "@" + match.Groups["handle"].Value;
+        url = BaseUrl + Uri.EscapeDataString(match.Groups["handle"].Value);
         return true;
     }
 

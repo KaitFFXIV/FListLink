@@ -17,27 +17,48 @@ internal static partial class FListProfileResolver
         RegexOptions.CultureInvariant)]
     private static partial Regex MarkerRegex();
 
-    public static bool TryResolve(string searchComment, string playerName, out string url)
+    [GeneratedRegex(@"\bask\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AskPrefixRegex();
+
+    public static bool TryResolve(string searchComment, string playerName, out string url) =>
+        TryResolve(searchComment, playerName, out url, out _);
+
+    public static bool TryResolve(string searchComment, string playerName, out string url, out string displayName)
     {
         url = string.Empty;
+        displayName = string.Empty;
         var normalizedName = playerName.Replace("'", "");
 
         var explicitMatch = ExplicitProfileRegex().Match(searchComment);
-        if (explicitMatch.Success)
+        if (explicitMatch.Success && !PrecededByAsk(searchComment, explicitMatch.Index))
         {
             var explicitName = DecodeOnce(explicitMatch.Groups["name"].Value);
-            url = BuildUrl(explicitName.Length >= 6 ? explicitName : normalizedName);
+            displayName = explicitName.Length >= 6 ? explicitName : normalizedName;
+            url = BuildUrl(displayName);
             return true;
         }
 
-        if (!MarkerRegex().IsMatch(searchComment))
+        var markerMatch = MarkerRegex().Match(searchComment);
+        if (markerMatch.Success && !PrecededByAsk(searchComment, markerMatch.Index))
         {
-            return false;
+            displayName = normalizedName;
+            url = BuildUrl(normalizedName);
+            return true;
         }
 
-        url = BuildUrl(normalizedName);
-        return true;
+        var embeddedIndex = searchComment.IndexOf("/c/", StringComparison.OrdinalIgnoreCase);
+        if (embeddedIndex >= 0 && !PrecededByAsk(searchComment, embeddedIndex))
+        {
+            displayName = normalizedName;
+            url = BuildUrl(normalizedName);
+            return true;
+        }
+
+        return false;
     }
+
+    private static bool PrecededByAsk(string searchComment, int matchStart) =>
+        AskPrefixRegex().IsMatch(searchComment.AsSpan(0, matchStart));
 
     private static string BuildUrl(string profileName)
     {

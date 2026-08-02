@@ -197,61 +197,256 @@ public sealed class Plugin : IDalamudPlugin
 
     private unsafe void DrawLinkButtons(AtkUnitBase* addon, string id, string searchComment, string playerName)
     {
-        var links = new List<(string Label, string Url)>();
+        var links = new List<SocialLink>();
 
-        if (FListProfileResolver.TryResolve(searchComment, playerName, out var flistUrl))
+        if (FListProfileResolver.TryResolve(searchComment, playerName, out var flistUrl, out var flistName))
         {
-            links.Add(("F-list ↗", flistUrl));
+            links.Add(new SocialLink(flistName, flistUrl, SocialIcon.FList, 0xFF8B5E3B));
         }
 
-        if (TwitterResolver.TryResolve(searchComment, out var twitterUrl))
+        if (TwitterResolver.TryResolve(searchComment, out var twitterUrl, out var handle))
         {
-            links.Add(("X ↗", twitterUrl));
+            links.Add(new SocialLink(handle, twitterUrl, SocialIcon.X, 0xFF1A1A2E));
+        }
+
+        if (CarrdResolver.TryResolve(searchComment, out var carrdUrl, out var carrdName))
+        {
+            links.Add(new SocialLink(carrdName, carrdUrl, SocialIcon.Carrd, 0xFF6B4C9A));
+        }
+
+        if (RefSheetResolver.TryResolve(searchComment, out var refUrl, out var refName))
+        {
+            links.Add(new SocialLink(refName, refUrl, SocialIcon.RefSheet, 0xFF4A7C59));
+        }
+
+        if (RpHubResolver.TryResolve(searchComment, out var rpHubUrl, out var rpHubName))
+        {
+            links.Add(new SocialLink(rpHubName, rpHubUrl, SocialIcon.RpHub, 0xFF2E5090));
         }
 
         if (links.Count > 0)
         {
-            DrawAnchoredButtons(addon, id, links);
+            var isSelf = IsLocalPlayer(playerName);
+            DrawAnchoredButtons(addon, id, links, isSelf);
         }
+    }
+
+    private static unsafe bool IsLocalPlayer(string playerName)
+    {
+        var uiState = FFXIVClientStructs.FFXIV.Client.Game.UI.UIState.Instance();
+        if (uiState == null) return false;
+
+        var nameSpan = uiState->PlayerState.CharacterName;
+        var nullIdx = nameSpan.IndexOf((byte)0);
+        if (nullIdx >= 0) nameSpan = nameSpan[..nullIdx];
+
+        return System.Text.Encoding.UTF8.GetString(nameSpan) == playerName;
     }
 
     private static unsafe bool IsAddonVisible(AtkUnitBase* addon) =>
         addon != null && addon->IsReady && addon->IsVisible;
 
-    private unsafe void DrawAnchoredButtons(AtkUnitBase* addon, string id, List<(string Label, string Url)> links)
+    private unsafe void DrawAnchoredButtons(AtkUnitBase* addon, string id, List<SocialLink> links, bool isSelf)
     {
-        const float estimatedWidth = 78f;
+        const float estimatedWidth = 140f;
         const float gap = 6f;
 
         var x = addon->X + addon->GetScaledWidth(true) + gap;
-        var y = addon->Y + 36f * addon->GetScale();
+        var y = isSelf
+            ? addon->Y + addon->GetScaledHeight(true) * 0.38f
+            : addon->Y + 36f * addon->GetScale();
         if (x + estimatedWidth > ImGui.GetIO().DisplaySize.X)
         {
             x = addon->X - estimatedWidth - gap;
         }
 
         ImGui.SetNextWindowPos(new Vector2(x, y), ImGuiCond.Always);
-        ImGui.SetNextWindowBgAlpha(0.92f);
+        ImGui.SetNextWindowBgAlpha(0f);
 
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags.NoDecoration |
             ImGuiWindowFlags.AlwaysAutoResize |
             ImGuiWindowFlags.NoSavedSettings |
             ImGuiWindowFlags.NoFocusOnAppearing |
-            ImGuiWindowFlags.NoNav;
+            ImGuiWindowFlags.NoNav |
+            ImGuiWindowFlags.NoBackground;
 
         if (ImGui.Begin($"##EasySocialMediaPlugin-{id}", flags))
         {
-            foreach (var (label, url) in links)
+            foreach (var link in links)
             {
-                if (ImGui.Button(label))
-                {
-                    OpenUrl(url);
-                }
+                DrawSocialButton(link);
             }
         }
 
         ImGui.End();
+    }
+
+    private void DrawSocialButton(SocialLink link)
+    {
+        const float iconSize = 18f;
+        const float padX = 10f;
+        const float padY = 7f;
+        const float spacing = 7f;
+        const float rounding = 6f;
+
+        var labelSize = ImGui.CalcTextSize(link.Label);
+        var buttonWidth = padX + iconSize + spacing + labelSize.X + padX;
+        var buttonHeight = padY + Math.Max(iconSize, labelSize.Y) + padY;
+
+        var cursor = ImGui.GetCursorScreenPos();
+        var buttonSize = new Vector2(buttonWidth, buttonHeight);
+
+        ImGui.PushStyleColor(ImGuiCol.Button, link.AccentColor);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Lighten(link.AccentColor, 0.2f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, Lighten(link.AccentColor, 0.35f));
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, rounding);
+
+        if (ImGui.Button($"##{link.Label}", buttonSize))
+        {
+            OpenUrl(link.Url);
+        }
+
+        ImGui.PopStyleVar();
+        ImGui.PopStyleColor(3);
+
+        var drawList = ImGui.GetWindowDrawList();
+        var iconMin = cursor + new Vector2(padX, (buttonHeight - iconSize) / 2f);
+        DrawIcon(drawList, link.Icon, iconMin, iconSize);
+
+        var textPos = cursor + new Vector2(padX + iconSize + spacing, (buttonHeight - labelSize.Y) / 2f);
+        drawList.AddText(textPos, 0xFFFFFFFF, link.Label);
+    }
+
+    private static void DrawIcon(ImDrawListPtr drawList, SocialIcon icon, Vector2 pos, float size)
+    {
+        switch (icon)
+        {
+            case SocialIcon.X:
+                DrawXIcon(drawList, pos, size);
+                break;
+            case SocialIcon.FList:
+                DrawPawIcon(drawList, pos, size);
+                break;
+            case SocialIcon.Carrd:
+                DrawCardIcon(drawList, pos, size);
+                break;
+            case SocialIcon.RefSheet:
+                DrawFigureIcon(drawList, pos, size);
+                break;
+            case SocialIcon.RpHub:
+                DrawHubIcon(drawList, pos, size);
+                break;
+        }
+    }
+
+    private static void DrawXIcon(ImDrawListPtr drawList, Vector2 pos, float size)
+    {
+        const uint white = 0xFFFFFFFF;
+        var thickness = size * 0.16f;
+        var inset = size * 0.15f;
+
+        var tl = pos + new Vector2(inset, inset);
+        var br = pos + new Vector2(size - inset, size - inset);
+        var tr = pos + new Vector2(size - inset, inset);
+        var bl = pos + new Vector2(inset, size - inset);
+
+        drawList.AddLine(tl, br, white, thickness);
+        drawList.AddLine(tr, bl, white, thickness);
+    }
+
+    private static void DrawPawIcon(ImDrawListPtr drawList, Vector2 pos, float size)
+    {
+        const uint white = 0xFFFFFFFF;
+        var cx = pos.X + size / 2f;
+        var cy = pos.Y + size / 2f;
+
+        var padRadius = size * 0.22f;
+        var padCenter = new Vector2(cx, cy + size * 0.12f);
+        drawList.AddCircleFilled(padCenter, padRadius, white, 12);
+
+        var toeRadius = size * 0.11f;
+        var toeOffsetY = size * 0.18f;
+        var toeSpread = size * 0.2f;
+
+        drawList.AddCircleFilled(new Vector2(cx - toeSpread, cy - toeOffsetY), toeRadius, white, 8);
+        drawList.AddCircleFilled(new Vector2(cx, cy - toeOffsetY - size * 0.06f), toeRadius, white, 8);
+        drawList.AddCircleFilled(new Vector2(cx + toeSpread, cy - toeOffsetY), toeRadius, white, 8);
+    }
+
+    private static void DrawCardIcon(ImDrawListPtr drawList, Vector2 pos, float size)
+    {
+        const uint white = 0xFFFFFFFF;
+        var inset = size * 0.12f;
+        var min = pos + new Vector2(inset, inset * 0.6f);
+        var max = pos + new Vector2(size - inset, size - inset * 0.6f);
+        var rounding = size * 0.1f;
+
+        drawList.AddRect(min, max, white, rounding, 0, size * 0.12f);
+
+        var lineY1 = min.Y + (max.Y - min.Y) * 0.38f;
+        var lineY2 = min.Y + (max.Y - min.Y) * 0.62f;
+        var lineInset = size * 0.22f;
+        drawList.AddLine(new Vector2(min.X + lineInset, lineY1), new Vector2(max.X - lineInset, lineY1), white, size * 0.1f);
+        drawList.AddLine(new Vector2(min.X + lineInset, lineY2), new Vector2(max.X - lineInset * 1.5f, lineY2), white, size * 0.1f);
+    }
+
+    private static void DrawFigureIcon(ImDrawListPtr drawList, Vector2 pos, float size)
+    {
+        const uint white = 0xFFFFFFFF;
+        var cx = pos.X + size / 2f;
+
+        var headRadius = size * 0.16f;
+        var headCenter = new Vector2(cx, pos.Y + size * 0.26f);
+        drawList.AddCircleFilled(headCenter, headRadius, white, 10);
+
+        var bodyTop = pos.Y + size * 0.46f;
+        var bodyBottom = pos.Y + size * 0.88f;
+        var shoulderWidth = size * 0.28f;
+        var hipWidth = size * 0.18f;
+
+        var p1 = new Vector2(cx - shoulderWidth, bodyTop);
+        var p2 = new Vector2(cx + shoulderWidth, bodyTop);
+        var p3 = new Vector2(cx + hipWidth, bodyBottom);
+        var p4 = new Vector2(cx - hipWidth, bodyBottom);
+        drawList.AddQuadFilled(p1, p2, p3, p4, white);
+    }
+
+    private static void DrawHubIcon(ImDrawListPtr drawList, Vector2 pos, float size)
+    {
+        const uint white = 0xFFFFFFFF;
+        var cx = pos.X + size / 2f;
+        var cy = pos.Y + size / 2f;
+        var centerRadius = size * 0.14f;
+        var nodeRadius = size * 0.1f;
+        var spokeLen = size * 0.32f;
+        var thickness = size * 0.08f;
+
+        drawList.AddCircleFilled(new Vector2(cx, cy), centerRadius, white, 10);
+
+        var angles = new[] { -90f, 30f, 150f };
+        foreach (var deg in angles)
+        {
+            var rad = deg * MathF.PI / 180f;
+            var nx = cx + MathF.Cos(rad) * spokeLen;
+            var ny = cy + MathF.Sin(rad) * spokeLen;
+            drawList.AddLine(new Vector2(cx, cy), new Vector2(nx, ny), white, thickness);
+            drawList.AddCircleFilled(new Vector2(nx, ny), nodeRadius, white, 8);
+        }
+    }
+
+    private static uint Lighten(uint color, float amount)
+    {
+        var a = (color >> 24) & 0xFF;
+        var b = (color >> 16) & 0xFF;
+        var g = (color >> 8) & 0xFF;
+        var r = color & 0xFF;
+
+        r = (uint)Math.Min(255, r + (255 - r) * amount);
+        g = (uint)Math.Min(255, g + (255 - g) * amount);
+        b = (uint)Math.Min(255, b + (255 - b) * amount);
+
+        return (a << 24) | (b << 16) | (g << 8) | r;
     }
 
     private void OpenUrl(string url)
@@ -269,4 +464,8 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     private sealed record PendingLookup(uint EntityId, string PlayerName, DateTime StartedAt);
+
+    private enum SocialIcon { FList, X, Carrd, RefSheet, RpHub }
+
+    private sealed record SocialLink(string Label, string Url, SocialIcon Icon, uint AccentColor);
 }
